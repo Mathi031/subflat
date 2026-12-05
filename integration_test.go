@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Expected SRT for testdata/sample.ass with the default --min-gap and --lines 6.
@@ -118,7 +120,8 @@ func TestIntegration(t *testing.T) {
 		for i, w := range wants {
 			tr := info.Tracks[i]
 			p := tr.Properties
-			got := want{p.CodecID, tr.lang(), p.Name, p.Default, p.Forced, strings.Join(tr.extraFlags(), " ")}
+			got := want{p.CodecID, tr.lang(), norm.NFC.String(p.Name), p.Default, p.Forced, strings.Join(tr.extraFlags(), " ")}
+			w.name = norm.NFC.String(w.name)
 			if got != w {
 				t.Errorf("track %d = %+v, want %+v", i, got, w)
 			}
@@ -325,7 +328,9 @@ func TestBurnIntegration(t *testing.T) {
 	// The fonts land where the filter's fontsdir=fonts looks for them.
 	t.Run("fonts extracted", func(t *testing.T) {
 		work := t.TempDir()
-		if _, err := tl.extract(ctx, src, work, []int{1}, in.Attachments); err != nil {
+		tr := track{ID: 1, Type: "subtitles"}
+		tr.Properties.CodecID = "S_TEXT/ASS"
+		if _, err := tl.extract(ctx, src, work, []track{tr}, in.Attachments); err != nil {
 			t.Fatal(err)
 		}
 		for _, p := range []string{"1.ass", filepath.Join("fonts", fmt.Sprintf("%d.ass", in.Attachments[0].ID))} {

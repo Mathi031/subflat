@@ -14,8 +14,8 @@ type messages struct {
 	noTools, noFFmpeg, noLibass, noEncoder, notFound, notTarget, unknownFormat, burnWith, dryRun, mkvFiles string
 
 	// per file
-	track, toSRT, sameAsSrc, noASS, exists, existsDry, events, styles, excluded,
-	karaoke, badLines, tallCue, emptyTrack, noDialogue, wouldWrite, extracting, remuxing,
+	track, toSRT, sameAsSrc, noASS, noASSFound, noBurnable, noBurnableFound, exists, existsDry,
+	events, styles, excluded, karaoke, badLines, tallCue, emptyTrack, noDialogue, wouldWrite, extracting, remuxing,
 	noVideo, burnTrack, sameAsBefore, noLangMatch, manyASS, useBurnLang, noAnswer, askTrack, askNumber, burning,
 	warning, skipped, failed, internal string
 
@@ -29,8 +29,9 @@ var en = messages{
 	help: `subflat %s - flatten ASS/SSA subtitles in MKV files into SRT any TV can show
 
 Converts every ASS/SSA track of each MKV to SRT, merging the events that overlap
-in time into one cue, and remuxes to a new MKV. With --burn, draws one ASS track
-onto the video instead, exactly as VLC shows it. The original is never modified.
+in time into one cue, and remuxes to a new MKV. With --burn, draws one subtitle
+track onto the video (ASS/SSA or SRT via libass, or PGS/VobSub via overlay).
+The original is never modified.
 
 USAGE
   subflat <folder | file.mkv> [options]
@@ -50,9 +51,9 @@ SUBTITLES
                          so signs show near the top; 0 keeps everything at the bottom (default 17)
 
 BURN
-  --burn                 draw the ASS subtitles onto the video, with their positions, drawings
-                         and effects; re-encodes it to HEVC 10 bit, needs ffmpeg. The output
-                         keeps video, audio and chapters, and has no subtitle tracks
+  --burn                 draw one subtitle track onto the video (ASS/SSA, SRT, PGS or VobSub);
+                         re-encodes to HEVC 10 bit, needs ffmpeg with libass. The output keeps
+                         video, audio and chapters, and has no subtitle tracks
   --burn-lang LANG       track to burn when there are several, e.g. spa or es; without it, asks
   --encoder NAME         auto, qsv (Intel Quick Sync) or x265 (CPU, much slower) (default auto)
   --quality N            1-51, lower is better and larger (default 18)
@@ -94,32 +95,35 @@ Docs: https://github.com/Mathi031/subflat
 	dryRun:        "dry run: nothing will be written",
 	mkvFiles:      "MKV files",
 
-	track:      "track",
-	toSRT:      "-> SRT",
-	sameAsSrc:  "the output would overwrite the original: use another --out",
-	noASS:      "no ASS/SSA tracks",
-	exists:     "%s already exists (use --force)",
-	existsDry:  "%s already exists: without --force it would be skipped",
-	events:     "track %d: %d events -> %d cues",
-	styles:     "styles: %s",
-	excluded:   "(excluded)",
-	karaoke:    "track %d: %d generated karaoke lines dropped, %d original lines recovered",
-	badLines:   "track %d: %d malformed Dialogue lines ignored",
-	tallCue:    "%s: cue of %d lines",
-	emptyTrack: "track %d has no dialogue after the filters: keeping the ASS",
-	noDialogue: "no ASS track with dialogue",
-	wouldWrite: "would write %s",
-	extracting: "extracting subtitles",
-	remuxing:   "remuxing %d%%",
+	track:           "track",
+	toSRT:           "-> SRT",
+	sameAsSrc:       "the output would overwrite the original: use another --out",
+	noASS:           "no ASS/SSA tracks",
+	noASSFound:      "no ASS/SSA tracks (found: %s)",
+	noBurnable:      "no burnable subtitle tracks (need ASS/SSA, SRT, PGS or VobSub)",
+	noBurnableFound: "no burnable subtitle tracks (found: %s)",
+	exists:          "%s already exists (use --force)",
+	existsDry:       "%s already exists: without --force it would be skipped",
+	events:          "track %d: %d events -> %d cues",
+	styles:          "styles: %s",
+	excluded:        "(excluded)",
+	karaoke:         "track %d: %d generated karaoke lines dropped, %d original lines recovered",
+	badLines:        "track %d: %d malformed Dialogue lines ignored",
+	tallCue:         "%s: cue of %d lines",
+	emptyTrack:      "track %d has no dialogue after the filters: keeping the ASS",
+	noDialogue:      "no ASS track with dialogue",
+	wouldWrite:      "would write %s",
+	extracting:      "extracting subtitles",
+	remuxing:        "remuxing %d%%",
 
 	noVideo:      "no video track",
 	burnTrack:    "burning track %d: %s%s%s",
 	sameAsBefore: "(same choice as before)",
-	noLangMatch:  "no ASS track in language %s",
-	manyASS:      "several ASS tracks and no terminal to ask which one",
+	noLangMatch:  "no burnable track in language %s",
+	manyASS:      "several burnable tracks and no terminal to ask which one",
 	useBurnLang:  ": use --burn-lang",
 	noAnswer:     "no track chosen",
-	askTrack:     "Several ASS tracks. Which one to burn?",
+	askTrack:     "Several burnable tracks. Which one to burn?",
 	askNumber:    "Number: ",
 	burning:      "burning subtitles",
 
@@ -137,8 +141,8 @@ var es = messages{
 
 Convierte cada pista ASS/SSA de cada MKV a SRT, fusionando en un solo subtítulo
 los eventos que coinciden en el tiempo, y remuxea a un MKV nuevo. Con --burn,
-en cambio, dibuja una pista ASS sobre el vídeo tal como la muestra VLC. El
-original nunca se modifica.
+en cambio, dibuja una pista de subtítulos sobre el vídeo (ASS/SSA o SRT con
+libass, o PGS/VobSub con overlay). El original nunca se modifica.
 
 USO
   subflat <carpeta | archivo.mkv> [opciones]
@@ -158,9 +162,9 @@ SUBTÍTULOS
                          en blanco para que el cartel salga arriba; 0 deja todo abajo (17 por defecto)
 
 QUEMAR
-  --burn                 dibuja los subtítulos ASS sobre el vídeo, con sus posiciones, dibujos
-                         y efectos; lo recodifica a HEVC 10 bit y necesita ffmpeg. La salida
-                         conserva vídeo, audio y capítulos, y no lleva pistas de subtítulos
+  --burn                 dibuja una pista de subtítulos sobre el vídeo (ASS/SSA, SRT, PGS o
+                         VobSub); recodifica a HEVC 10 bit y necesita ffmpeg con libass. La
+                         salida conserva vídeo, audio y capítulos, sin pistas de subtítulos
   --burn-lang IDIOMA     pista a quemar si hay varias, p. ej. spa o es; sin él, pregunta
   --encoder NOMBRE       auto, qsv (Intel Quick Sync) o x265 (CPU, mucho más lento) (auto por defecto)
   --quality N            1-51, menor es mejor y más pesado (18 por defecto)
@@ -202,32 +206,35 @@ Documentación: https://github.com/Mathi031/subflat/blob/main/README.es.md
 	dryRun:        "simulación: no se escribe nada",
 	mkvFiles:      "Archivos MKV",
 
-	track:      "pista",
-	toSRT:      "-> SRT",
-	sameAsSrc:  "la salida sobrescribiría el original: usa otro --out",
-	noASS:      "sin pistas ASS/SSA",
-	exists:     "%s ya existe (usa --force)",
-	existsDry:  "%s ya existe: sin --force se saltaría",
-	events:     "pista %d: %d eventos -> %d subtítulos",
-	styles:     "estilos: %s",
-	excluded:   "(excluido)",
-	karaoke:    "pista %d: %d líneas de karaoke generado descartadas, %d originales recuperadas",
-	badLines:   "pista %d: %d líneas Dialogue mal formadas ignoradas",
-	tallCue:    "%s: subtítulo de %d líneas",
-	emptyTrack: "la pista %d queda sin diálogos tras los filtros: se conserva la ASS",
-	noDialogue: "ninguna pista ASS con diálogos",
-	wouldWrite: "se escribiría %s",
-	extracting: "extrayendo subtítulos",
-	remuxing:   "remuxeando %d%%",
+	track:           "pista",
+	toSRT:           "-> SRT",
+	sameAsSrc:       "la salida sobrescribiría el original: usa otro --out",
+	noASS:           "sin pistas ASS/SSA",
+	noASSFound:      "sin pistas ASS/SSA (hay: %s)",
+	noBurnable:      "sin pistas de subtítulos quemables (hace falta ASS/SSA, SRT, PGS o VobSub)",
+	noBurnableFound: "sin pistas de subtítulos quemables (hay: %s)",
+	exists:          "%s ya existe (usa --force)",
+	existsDry:       "%s ya existe: sin --force se saltaría",
+	events:          "pista %d: %d eventos -> %d subtítulos",
+	styles:          "estilos: %s",
+	excluded:        "(excluido)",
+	karaoke:         "pista %d: %d líneas de karaoke generado descartadas, %d originales recuperadas",
+	badLines:        "pista %d: %d líneas Dialogue mal formadas ignoradas",
+	tallCue:         "%s: subtítulo de %d líneas",
+	emptyTrack:      "la pista %d queda sin diálogos tras los filtros: se conserva la ASS",
+	noDialogue:      "ninguna pista ASS con diálogos",
+	wouldWrite:      "se escribiría %s",
+	extracting:      "extrayendo subtítulos",
+	remuxing:        "remuxeando %d%%",
 
 	noVideo:      "sin pista de vídeo",
 	burnTrack:    "se quema la pista %d: %s%s%s",
 	sameAsBefore: "(la misma elección que antes)",
-	noLangMatch:  "ninguna pista ASS en idioma %s",
-	manyASS:      "varias pistas ASS y ninguna terminal para preguntar cuál",
+	noLangMatch:  "ninguna pista quemable en idioma %s",
+	manyASS:      "varias pistas quemables y ninguna terminal para preguntar cuál",
 	useBurnLang:  ": usa --burn-lang",
 	noAnswer:     "no se eligió pista",
-	askTrack:     "Hay varias pistas ASS. ¿Cuál se quema?",
+	askTrack:     "Hay varias pistas quemables. ¿Cuál se quema?",
 	askNumber:    "Número: ",
 	burning:      "quemando subtítulos",
 

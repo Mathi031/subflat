@@ -48,19 +48,49 @@ winget install Gyan.FFmpeg               # Windows (or: choco install ffmpeg)
 ```
 
 ```sh
-brew install ffmpeg                      # macOS
+brew install ffmpeg-full                 # macOS (libass); then: export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"
 ```
+
+### Quick install
+
+macOS and Linux (installs into `~/.local/bin`, checks the release checksum):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Mathi031/subflat/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Mathi031/subflat/main/scripts/install.ps1 | iex
+```
+
+Optional: `SUBFLAT_VERSION=1.3.0` and `SUBFLAT_INSTALL_DIR` (Unix) /
+`SUBFLAT_INSTALL_DIR` (Windows, default `%LOCALAPPDATA%\Programs\subflat`).
+
+Homebrew (formula published to [`Mathi031/homebrew-tap`](https://github.com/Mathi031/homebrew-tap)
+after each `v*` release; regenerate with `scripts/homebrew/publish.sh`):
+
+```sh
+brew install Mathi031/tap/subflat
+```
+
+See [Formula/README.md](Formula/README.md) if you maintain the tap.
 
 ### Binaries
 
 Download the one for your system from the
-[releases page](https://github.com/Mathi031/subflat/releases):
+[releases page](https://github.com/Mathi031/subflat/releases) (each release also
+ships `checksums.txt`):
 
 | File | For |
 |---|---|
-| `subflat-windows-amd64.exe` | Windows 10/11 |
+| `subflat-windows-amd64.exe` | Windows 10/11 (x64) |
+| `subflat-windows-arm64.exe` | Windows 10/11 (ARM64) |
 | `subflat-darwin-arm64` | Mac with Apple Silicon (M1 onwards) |
 | `subflat-darwin-amd64` | Mac with Intel |
+| `subflat-linux-amd64` | Linux x86_64 |
+| `subflat-linux-arm64` | Linux ARM64 |
 
 Rename it to `subflat` (or `subflat.exe`) and put it in a folder on your PATH. On
 macOS, clear the quarantine before the first run:
@@ -81,7 +111,8 @@ in `%USERPROFILE%\go\bin` on Windows (the Go installer adds it to the PATH; open
 a new terminal) and in `~/go/bin` on macOS (if that is not on your PATH, add
 `export PATH="$HOME/go/bin:$PATH"` to `~/.zshrc`).
 
-To build the three binaries yourself, from any system with Go: `go run build.go`
+To build every platform binary and `dist/checksums.txt` yourself:
+`go run build.go`
 writes them to `dist/`.
 
 ## Usage
@@ -102,7 +133,7 @@ subflat <folder | file.mkv> [options]
 | `--dry-run` | Lists tracks, styles with their counts and what would be written, without writing anything. |
 | `--force` | Overwrites outputs that already exist. Without it they are skipped. |
 | `--jobs N` | Files in parallel, 1 by default. Use 2 or 3 only when the output goes to an SSD: on a hard disk or a USB stick, several big writes at once slow each other down. |
-| `--burn` | Draws one ASS track onto the video instead of converting to SRT. See [Burning the subtitles](#burning-the-subtitles). Cannot be combined with `--srt-only`, `--keep-ass`, `--exclude-style`, `--min-gap` or `--lines`. |
+| `--burn` | Draws one subtitle track (ASS/SSA, SRT, PGS or VobSub) onto the video instead of converting to SRT. See [Burning the subtitles](#burning-the-subtitles). Cannot be combined with `--srt-only`, `--keep-ass`, `--exclude-style`, `--min-gap` or `--lines`. |
 | `--burn-lang LANG` | With `--burn`, the track to burn when there are several: `spa`, `es` (also takes `es-419`), `eng`... Without it, `subflat` asks. |
 | `--encoder NAME` | With `--burn`: `auto` (default), `qsv` (Intel Quick Sync) or `x265` (CPU). |
 | `--quality N` | With `--burn`, from 1 to 51, 18 by default. Lower is better and larger. |
@@ -283,13 +314,16 @@ ignores image subtitles (PGS). The only way to see on the TV what VLC shows (sig
 where they belong, boxes, karaoke that moves) is to draw them onto the frames.
 That is `--burn`:
 
-1. It picks one ASS track. With a single one, that one. With several, `--burn-lang`
-   picks by language; without it, `subflat` lists them and asks for a number. The
-   answer is reused for the next files of the batch while it matches a single
-   track by language and name, so a season asks once. Without a terminal to ask
-   on, a file with several tracks is skipped.
-2. It extracts that track and the attachments (the fonts) to a temporary folder,
-   and ffmpeg draws it with libass, the same renderer VLC uses, onto every frame.
+1. It picks one burnable track (ASS/SSA, SRT/UTF8, PGS or VobSub). With a single
+   one, that one. With several, `--burn-lang` picks by language; without it, on a
+   terminal `subflat` shows an arrow-key menu (Enter confirms, Esc/Ctrl+C
+   cancels; some terminals also support the mouse). The answer is reused for the
+   next files of the batch while it matches a single track by language and name,
+   so a season asks once. Without a terminal, use `--burn-lang` or the file is
+   skipped.
+2. Text tracks: it extracts the track and, for ASS/SSA, the attachments (fonts),
+   and ffmpeg draws them with libass. Image tracks (PGS/VobSub): ffmpeg composites
+   the subtitle stream with `scale2ref`+`overlay` (no extract).
 3. The video is re-encoded to HEVC 10 bit; frame rate, frame count and
    timestamps stay those of the original. The audio is copied without
    re-encoding.
@@ -330,7 +364,7 @@ The integration tests build an MKV with `mkvmerge` and check the result. They ar
 skipped when MKVToolNix is not installed, and the `--burn` one also without
 ffmpeg and ffprobe; it encodes with x265, so it needs no particular hardware. CI
 runs the same on every push and pull request; pushing a `v*` tag builds the
-binaries and publishes a release.
+binaries (including Linux), writes `checksums.txt`, and publishes a release.
 
 ## Limitations
 
@@ -347,9 +381,10 @@ binaries and publishes a release.
 - The `--lines` padding depends on the player's font size. It is calibrated for
   the Samsung one with subtitles set to "Small"; with another size or in another
   player it may land higher or lower.
-- Only ASS/SSA tracks are converted. Image subtitles (PGS, VobSub) and the SRT
-  tracks the MKV already has are copied as they are. `--burn` only burns ASS/SSA
-  tracks too.
+- Only ASS/SSA tracks are converted to SRT. Existing SRT and image subtitles
+  (PGS, VobSub) are copied as they are in flatten mode. `--burn` burns ASS/SSA,
+  SRT (`S_TEXT/UTF8`), PGS and VobSub. Other subtitle codecs are skipped with a
+  clear message.
 - `--burn` re-encodes: there is always some loss, invisible at the default
   quality, and it takes time (Quick Sync, about 7 minutes per episode; x265 on the
   CPU, hours per episode). Only Intel Quick Sync is used as hardware encoder:

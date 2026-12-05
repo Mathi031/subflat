@@ -1,0 +1,39 @@
+# Template for Formula/subflat.rb. Render with:
+#   scripts/homebrew/render.sh <version> <checksums.txt>
+# Publish the result to Mathi031/homebrew-tap as Formula/subflat.rb.
+class Subflat < Formula
+  desc "Flatten ASS/SSA MKV subtitles to SRT, or burn ASS/SRT/PGS onto the video"
+  homepage "https://github.com/Mathi031/subflat"
+  license "MIT"
+  version "@VERSION@"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/Mathi031/subflat/releases/download/v@VERSION@/subflat-darwin-arm64"
+      sha256 "@SHA_DARWIN_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/Mathi031/subflat/releases/download/v@VERSION@/subflat-darwin-amd64"
+      sha256 "@SHA_DARWIN_AMD64@"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "https://github.com/Mathi031/subflat/releases/download/v@VERSION@/subflat-linux-arm64"
+      sha256 "@SHA_LINUX_ARM64@"
+    end
+    on_intel do
+      url "https://github.com/Mathi031/subflat/releases/download/v@VERSION@/subflat-linux-amd64"
+      sha256 "@SHA_LINUX_AMD64@"
+    end
+  end
+
+  def install
+    bin.install Dir["subflat-*"].first => "subflat"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/subflat --version")
+  end
+end

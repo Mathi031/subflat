@@ -84,6 +84,45 @@ func (t track) isASS() bool {
 	return t.Type == "subtitles" && (c == "S_TEXT/ASS" || c == "S_TEXT/SSA")
 }
 
+// isTextSub is ASS/SSA or SRT (UTF8), which libass draws from a file.
+func (t track) isTextSub() bool {
+	return t.isASS() || t.Type == "subtitles" && t.Properties.CodecID == "S_TEXT/UTF8"
+}
+
+func (t track) isImageSub() bool {
+	c := t.Properties.CodecID
+	return t.Type == "subtitles" && (c == "S_HDMV/PGS" || c == "S_VOBSUB")
+}
+
+// isBurnable is any subtitle --burn can draw: text via libass, or PGS/VobSub via overlay.
+func (t track) isBurnable() bool {
+	return t.isTextSub() || t.isImageSub()
+}
+
+// subFile is the relative name extract writes for this track under the temp dir.
+func (t track) subFile() string {
+	ext := ".ass"
+	if !t.isASS() {
+		ext = ".srt"
+	}
+	return strconv.Itoa(t.ID) + ext
+}
+
+// subtitleIndex is the 0-based index among subtitle tracks (ffmpeg's 0:s:N), or -1.
+func subtitleIndex(tracks []track, id int) int {
+	n := 0
+	for _, tr := range tracks {
+		if tr.Type != "subtitles" {
+			continue
+		}
+		if tr.ID == id {
+			return n
+		}
+		n++
+	}
+	return -1
+}
+
 func (t track) lang() string {
 	return cmp.Or(t.Properties.LanguageIETF, t.Properties.Language, "und")
 }
@@ -132,13 +171,13 @@ func (t tools) identify(ctx context.Context, path string) (mkvInfo, error) {
 	return info, nil
 }
 
-// extract writes each track to <dir>/<id>.ass and each attachment to
+// extract writes each track to <dir>/<subFile()> and each attachment to
 // <dir>/fonts/<id><ext>. It runs inside dir with relative names so the "id:file"
 // spec never meets the colon of a Windows drive.
-func (t tools) extract(ctx context.Context, src, dir string, ids []int, atts []attachment) ([]string, error) {
+func (t tools) extract(ctx context.Context, src, dir string, tracks []track, atts []attachment) ([]string, error) {
 	args := []string{src, "tracks", "-q"}
-	for _, id := range ids {
-		args = append(args, fmt.Sprintf("%d:%d.ass", id, id))
+	for _, tr := range tracks {
+		args = append(args, fmt.Sprintf("%d:%s", tr.ID, tr.subFile()))
 	}
 	if len(atts) > 0 {
 		if err := os.Mkdir(filepath.Join(dir, "fonts"), 0o755); err != nil {

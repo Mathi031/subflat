@@ -13,6 +13,42 @@ func assTrack(id int, lang, ietf, name string) track {
 	return tr
 }
 
+func utf8Track(id int, lang, ietf, name string) track {
+	tr := assTrack(id, lang, ietf, name)
+	tr.Properties.CodecID = "S_TEXT/UTF8"
+	return tr
+}
+
+func TestBurnableKinds(t *testing.T) {
+	ass := assTrack(1, "spa", "es", "")
+	srt := utf8Track(2, "eng", "en", "")
+	pgs := track{ID: 3, Type: "subtitles"}
+	pgs.Properties.CodecID = "S_HDMV/PGS"
+	vob := track{ID: 4, Type: "subtitles"}
+	vob.Properties.CodecID = "S_VOBSUB"
+	other := track{ID: 5, Type: "subtitles"}
+	other.Properties.CodecID = "S_HDMV/TEXTST"
+	if !ass.isBurnable() || !srt.isBurnable() || !pgs.isBurnable() || !vob.isBurnable() || other.isBurnable() {
+		t.Fatalf("burnable: ass=%v srt=%v pgs=%v vob=%v other=%v", ass.isBurnable(), srt.isBurnable(), pgs.isBurnable(), vob.isBurnable(), other.isBurnable())
+	}
+	if !pgs.isImageSub() || !vob.isImageSub() || ass.isImageSub() {
+		t.Fatalf("image: pgs=%v vob=%v ass=%v", pgs.isImageSub(), vob.isImageSub(), ass.isImageSub())
+	}
+	if ass.subFile() != "1.ass" || srt.subFile() != "2.srt" {
+		t.Fatalf("subFile: %q %q", ass.subFile(), srt.subFile())
+	}
+	tracks := []track{{ID: 0, Type: "video"}, ass, {ID: 10, Type: "audio"}, pgs, srt}
+	if got := subtitleIndex(tracks, pgs.ID); got != 1 {
+		t.Fatalf("subtitleIndex pgs: %d, want 1", got)
+	}
+	if got := subtitleIndex(tracks, srt.ID); got != 2 {
+		t.Fatalf("subtitleIndex srt: %d, want 2", got)
+	}
+	if subtitleIndex(tracks, 99) != -1 {
+		t.Fatal("subtitleIndex missing")
+	}
+}
+
 func TestPick(t *testing.T) {
 	spa := assTrack(2, "spa", "es-419", "Latino")
 	spaSigns := assTrack(3, "spa", "es-419", "Carteles")
@@ -87,12 +123,12 @@ func TestPickRemembers(t *testing.T) {
 	}
 }
 
-// askTrack keeps asking until it reads a valid number; the end of the input and
-// Ctrl+C are no answer.
-func TestAskTrack(t *testing.T) {
+// askTrackNumber keeps asking until it reads a valid number; the end of the
+// input and Ctrl+C are no answer. The TUI path is skipped in CI (no raw mode).
+func TestAskTrackNumber(t *testing.T) {
 	ctx := context.Background()
 	cands := []track{assTrack(2, "spa", "es", ""), assTrack(5, "eng", "en", "")}
-	ask := func(in string) (track, bool) { return askTrack(ctx, readLines(strings.NewReader(in)), cands) }
+	ask := func(in string) (track, bool) { return askTrackNumber(ctx, readLines(strings.NewReader(in)), cands) }
 	if tr, ok := ask("x\n0\n3\r\n 2 \r\n"); !ok || tr.ID != 5 {
 		t.Errorf("got %d, %v; want track 5", tr.ID, ok)
 	}
@@ -104,8 +140,19 @@ func TestAskTrack(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, ok := askTrack(canceled, make(chan string), cands); ok {
+	if _, ok := askTrackNumber(canceled, make(chan string), cands); ok {
 		t.Error("Ctrl+C should be no answer")
+	}
+}
+
+func TestTrackOptionLabel(t *testing.T) {
+	tr := utf8Track(3, "spa", "es", "Español")
+	tr.Properties.Default = true
+	got := trackOptionLabel(tr)
+	for _, want := range []string{"3", "S_TEXT/UTF8", "es", "Español", "default"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q missing %q", got, want)
+		}
 	}
 }
 

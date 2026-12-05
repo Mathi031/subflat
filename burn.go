@@ -15,13 +15,16 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/charmbracelet/bubbles/key"
+	"github.com/charmbracelet/huh"
 )
 
 // findFFmpeg looks for an ffmpeg built with libass, which draws the subtitles.
 func findFFmpeg() (string, error) {
 	p, err := exec.LookPath("ffmpeg")
 	if err != nil {
-		install := "brew install ffmpeg"
+		install := "brew install ffmpeg-full"
 		if runtime.GOOS == "windows" {
 			install = "winget install Gyan.FFmpeg"
 		}
@@ -32,7 +35,11 @@ func findFFmpeg() (string, error) {
 		return "", fmt.Errorf("%s -filters: %w", p, err)
 	}
 	if !strings.Contains(string(out), " subtitles ") {
-		return "", errors.New(m.noLibass)
+		hint := m.noLibass
+		if runtime.GOOS == "darwin" {
+			hint += " (brew install ffmpeg-full)"
+		}
+		return "", errors.New(hint)
 	}
 	return p, nil
 }
@@ -69,23 +76,10 @@ func encoderArgs(enc string, quality int) []string {
 	return []string{"-c:v", "libx265", "-preset", "medium", "-crf", q, "-pix_fmt", "yuv420p10le", "-x265-params", "log-level=error"}
 }
 
-// burn draws <dir>/<ass> onto the first video track of src, with the fonts in
-// <dir>/fonts, and writes only that video to dst. It runs inside dir so the
-// filter never sees the path of src: brackets, quotes and drive colons would
-// need escaping there. -copyts keeps the original timestamps, which the
-// subtitles are timed against. With progress and the number of frames, it
-// reports the percentage done, counting frames: with -copyts the out_time of
-// -progress lags, by seconds on a short file. The errors ffmpeg prints on a run
-// that succeeds (a damaged frame, a missing glyph) are returned as warnings, at
-// most 5.
-func (t tools) burn(ctx context.Context, dir, src, ass, dst, enc string, quality int, frames int64, progress func(int)) ([]string, error) {
-	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y",
-		"-copyts", "-i", src, "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1",
-		"-vf", "subtitles=" + ass + ":fontsdir=fonts"}
-	args = append(args, encoderArgs(enc, quality)...)
-	cmd := exec.CommandContext(ctx, t.ffmpeg, append(args, "-f", "matroska", dst)...)
+// runFFmpegBurn runs ffmpeg with -progress on stdout and collects stderr lines.
+func (t tools) runFFmpegBurn(ctx context.Context, dir string, args []string, frames int64, progress func(int)) ([]string, error) {
+	cmd := exec.CommandContext(ctx, t.ffmpeg, args...)
 	cmd.Dir = dir
-
 	var errs []string
 	out := &lineWriter{fn: func(l string) {
 		v, ok := strings.CutPrefix(l, "frame=")
@@ -110,15 +104,45 @@ func (t tools) burn(ctx context.Context, dir, src, ass, dst, enc string, quality
 	return errs, nil
 }
 
+// burn draws <dir>/<sub> onto the first video track of src, with the fonts in
+// <dir>/fonts, and writes only that video to dst. sub is an ASS/SSA or SRT file
+// name relative to dir. It runs inside dir so the filter never sees the path of
+// src: brackets, quotes and drive colons would need escaping there. -copyts
+// keeps the original timestamps, which the subtitles are timed against. With
+// progress and the number of frames, it reports the percentage done, counting
+// frames: with -copyts the out_time of -progress lags, by seconds on a short
+// file. The errors ffmpeg prints on a run that succeeds (a damaged frame, a
+// missing glyph) are returned as warnings, at most 5.
+func (t tools) burn(ctx context.Context, dir, src, sub, dst, enc string, quality int, frames int64, progress func(int)) ([]string, error) {
+	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y",
+		"-copyts", "-i", src, "-map", "0:v:0", "-map_metadata", "-1", "-map_chapters", "-1",
+		"-vf", "subtitles=" + sub + ":fontsdir=fonts"}
+	args = append(args, encoderArgs(enc, quality)...)
+	args = append(args, "-f", "matroska", dst)
+	return t.runFFmpegBurn(ctx, dir, args, frames, progress)
+}
+
+// burnOverlay composites an image subtitle stream (PGS/VobSub) onto the video
+// with scale2ref+overlay. subIndex is ffmpeg's 0:s:N. dst is an absolute path.
+func (t tools) burnOverlay(ctx context.Context, src string, subIndex int, dst, enc string, quality int, frames int64, progress func(int)) ([]string, error) {
+	fc := fmt.Sprintf("[0:s:%d][0:v:0]scale2ref[sub][vid];[vid][sub]overlay=eof_action=pass[v]", subIndex)
+	args := []string{"-nostdin", "-hide_banner", "-v", "error", "-nostats", "-progress", "pipe:1", "-y",
+		"-copyts", "-i", src, "-filter_complex", fc, "-map", "[v]",
+		"-map_metadata", "-1", "-map_chapters", "-1"}
+	args = append(args, encoderArgs(enc, quality)...)
+	args = append(args, "-f", "matroska", dst)
+	return t.runFFmpegBurn(ctx, "", args, frames, progress)
+}
+
 // burnFile is process for --burn: pick the track, draw it onto the video and mux
-// the audio back.
-func burnFile(ctx context.Context, t tools, c config, src, dst, tmp string, info mkvInfo, ass []track, r *result, live bool) result {
+// the audio back. cands are burnable text tracks (ASS/SSA or SRT).
+func burnFile(ctx context.Context, t tools, c config, src, dst, tmp string, info mkvInfo, cands []track, r *result, live bool) result {
 	fail := func(err error) result { return r.end(failed, "%v", err) }
 	vi := slices.IndexFunc(info.Tracks, func(tr track) bool { return tr.Type == "video" })
 	if vi < 0 {
 		return r.end(skipped, "%s", m.noVideo)
 	}
-	tr, again, err := c.pick.pick(ass)
+	tr, again, err := c.pick.pick(cands)
 	if err != nil {
 		return r.end(skipped, "%v", err)
 	}
@@ -131,16 +155,6 @@ func burnFile(ctx context.Context, t tools, c config, src, dst, tmp string, info
 		return r.end(done, m.wouldWrite, relName(c.out, dst))
 	}
 
-	if live {
-		show("      " + m.extracting)
-	}
-	warns, err := t.extract(ctx, src, tmp, []int{tr.ID}, info.Attachments)
-	if err != nil {
-		return fail(err)
-	}
-	for _, w := range warns {
-		r.warn(w)
-	}
 	var progress func(int)
 	if live {
 		show("      " + m.burning)
@@ -149,8 +163,34 @@ func burnFile(ctx context.Context, t tools, c config, src, dst, tmp string, info
 	// The encoded video goes to the temp folder, usually a fast internal disk,
 	// and only the final mux writes to the output, often a USB drive.
 	video := filepath.Join(tmp, "video.mkv")
-	warns, err = t.burn(ctx, tmp, src, fmt.Sprintf("%d.ass", tr.ID), video, c.encoder, c.quality,
-		frameCount(info, info.Tracks[vi]), progress)
+	frames := frameCount(info, info.Tracks[vi])
+	var warns []string
+	if tr.isImageSub() {
+		si := subtitleIndex(info.Tracks, tr.ID)
+		if si < 0 {
+			return fail(fmt.Errorf("subtitle stream for track %d", tr.ID))
+		}
+		warns, err = t.burnOverlay(ctx, src, si, video, c.encoder, c.quality, frames, progress)
+	} else {
+		if live {
+			show("      " + m.extracting)
+		}
+		atts := info.Attachments
+		if !tr.isASS() {
+			atts = nil
+		}
+		warns, err = t.extract(ctx, src, tmp, []track{tr}, atts)
+		if err != nil {
+			return fail(err)
+		}
+		for _, w := range warns {
+			r.warn(w)
+		}
+		if live {
+			show("      " + m.burning)
+		}
+		warns, err = t.burn(ctx, tmp, src, tr.subFile(), video, c.encoder, c.quality, frames, progress)
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -181,7 +221,7 @@ func frameCount(info mkvInfo, v track) int64 {
 	return 0
 }
 
-// picker chooses the ASS track to burn, the same way for every file of a batch.
+// picker chooses the burnable track, the same way for every file of a batch.
 type picker struct {
 	lang string                      // --burn-lang
 	ask  func([]track) (track, bool) // nil without a terminal to ask on
@@ -191,10 +231,10 @@ type picker struct {
 
 // pick returns the track to burn and whether it repeats the previous answer.
 // Several candidates and no way to ask is an error: the file is skipped.
-func (p *picker) pick(ass []track) (track, bool, error) {
-	cands := ass
+func (p *picker) pick(all []track) (track, bool, error) {
+	cands := all
 	if p.lang != "" {
-		cands = slices.DeleteFunc(slices.Clone(ass), func(tr track) bool { return !tr.hasLang(p.lang) })
+		cands = slices.DeleteFunc(slices.Clone(all), func(tr track) bool { return !tr.hasLang(p.lang) })
 		if len(cands) == 0 {
 			return track{}, false, fmt.Errorf(m.noLangMatch, p.lang)
 		}
@@ -252,12 +292,49 @@ func readLines(r io.Reader) <-chan string {
 	return ch
 }
 
-// askTrack lists the candidates and reads numbers until one is valid. The end of
-// the input or Ctrl+C means no answer.
+// trackOptionLabel is one line in the burn track picker (TUI or numbered).
+func trackOptionLabel(tr track) string {
+	return fmt.Sprintf("%s %d  %-16s %s%s", m.track, tr.ID, tr.Properties.CodecID, tr.lang(), describe(tr))
+}
+
+// askTrack prefers an arrow-key TUI; if raw mode is unavailable it falls back to
+// numbered input. Esc/Ctrl+C or end of input means no answer.
 func askTrack(ctx context.Context, lines <-chan string, cands []track) (track, bool) {
+	if tr, ok, used := askTrackTUI(ctx, cands); used {
+		return tr, ok
+	}
+	return askTrackNumber(ctx, lines, cands)
+}
+
+func askTrackTUI(ctx context.Context, cands []track) (track, bool, bool) {
+	var idx int
+	opts := make([]huh.Option[int], len(cands))
+	for i, tr := range cands {
+		opts[i] = huh.NewOption(trackOptionLabel(tr), i)
+	}
+	km := huh.NewDefaultKeyMap()
+	km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "cancel"))
+	form := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[int]().Title(m.askTrack).Options(opts...).Value(&idx),
+	)).WithKeyMap(km)
+	if !color {
+		form = form.WithTheme(huh.ThemeBase())
+	}
+	err := form.RunWithContext(ctx)
+	if err == nil {
+		return cands[idx], true, true
+	}
+	if errors.Is(err, huh.ErrUserAborted) || errors.Is(err, context.Canceled) {
+		return track{}, false, true
+	}
+	return track{}, false, false
+}
+
+// askTrackNumber lists the candidates and reads numbers until one is valid.
+func askTrackNumber(ctx context.Context, lines <-chan string, cands []track) (track, bool) {
 	fmt.Println("      " + m.askTrack)
 	for i, tr := range cands {
-		fmt.Printf("        %d) %s %d  %s%s\n", i+1, m.track, tr.ID, tr.lang(), describe(tr))
+		fmt.Printf("        %d) %s\n", i+1, trackOptionLabel(tr))
 	}
 	for {
 		fmt.Print("      " + m.askNumber)

@@ -1,6 +1,6 @@
 // subflat converts the ASS/SSA tracks of MKV files to SRT, merging simultaneous
 // events, so TVs that only show one subtitle at a time show every line. With
-// --burn it draws one ASS track onto the video instead, as VLC shows it.
+// --burn it draws one subtitle track (text or PGS/VobSub) onto the video.
 package main
 
 import (
@@ -395,18 +395,37 @@ func process(ctx context.Context, t tools, c config, src string) (r result) {
 		return fail(err)
 	}
 	tracks := info.Tracks
-	var ass []track
+	var ass, burnable []track
+	var subCodecs []string
 	for _, tr := range tracks {
 		note := ""
+		if tr.Type == "subtitles" {
+			if c := tr.Properties.CodecID; c != "" && !slices.Contains(subCodecs, c) {
+				subCodecs = append(subCodecs, c)
+			}
+		}
 		if tr.isASS() {
 			ass = append(ass, tr)
 			if !c.burn {
 				note = "  " + m.toSRT
 			}
 		}
+		if tr.isBurnable() {
+			burnable = append(burnable, tr)
+		}
 		r.logf("%s %d  %-9s %-16s %s%s%s", m.track, tr.ID, tr.Type, tr.Properties.CodecID, tr.lang(), describe(tr), note)
 	}
-	if len(ass) == 0 {
+	if c.burn {
+		if len(burnable) == 0 {
+			if len(subCodecs) > 0 {
+				return r.end(skipped, m.noBurnableFound, strings.Join(subCodecs, ", "))
+			}
+			return r.end(skipped, "%s", m.noBurnable)
+		}
+	} else if len(ass) == 0 {
+		if len(subCodecs) > 0 {
+			return r.end(skipped, m.noASSFound, strings.Join(subCodecs, ", "))
+		}
 		return r.end(skipped, "%s", m.noASS)
 	}
 
@@ -432,17 +451,13 @@ func process(ctx context.Context, t tools, c config, src string) (r result) {
 	}
 	defer os.RemoveAll(tmp)
 	if c.burn {
-		return burnFile(ctx, t, c, src, dst, tmp, info, ass, &r, live)
+		return burnFile(ctx, t, c, src, dst, tmp, info, burnable, &r, live)
 	}
 
-	var ids []int
-	for _, tr := range ass {
-		ids = append(ids, tr.ID)
-	}
 	if live {
 		show("      " + m.extracting)
 	}
-	warns, err := t.extract(ctx, src, tmp, ids, nil)
+	warns, err := t.extract(ctx, src, tmp, ass, nil)
 	if err != nil {
 		return fail(err)
 	}

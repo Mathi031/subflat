@@ -48,19 +48,49 @@ winget install Gyan.FFmpeg               # Windows (o bien: choco install ffmpeg
 ```
 
 ```sh
-brew install ffmpeg                      # macOS
+brew install ffmpeg-full                 # macOS (libass); luego: export PATH="$(brew --prefix ffmpeg-full)/bin:$PATH"
 ```
+
+### Instalación rápida
+
+macOS y Linux (instala en `~/.local/bin` y comprueba el checksum del release):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Mathi031/subflat/main/scripts/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/Mathi031/subflat/main/scripts/install.ps1 | iex
+```
+
+Opcional: `SUBFLAT_VERSION=1.3.0` y `SUBFLAT_INSTALL_DIR` (Unix) /
+`SUBFLAT_INSTALL_DIR` (Windows, por defecto `%LOCALAPPDATA%\Programs\subflat`).
+
+Homebrew (fórmula en [`Mathi031/homebrew-tap`](https://github.com/Mathi031/homebrew-tap)
+tras cada release `v*`; regenerar con `scripts/homebrew/publish.sh`):
+
+```sh
+brew install Mathi031/tap/subflat
+```
+
+Ver [Formula/README.md](Formula/README.md) si mantienes el tap.
 
 ### Binarios
 
 Descarga el de tu sistema desde la
-[página de releases](https://github.com/Mathi031/subflat/releases):
+[página de releases](https://github.com/Mathi031/subflat/releases) (cada release
+incluye también `checksums.txt`):
 
 | Archivo | Para |
 |---|---|
-| `subflat-windows-amd64.exe` | Windows 10/11 |
+| `subflat-windows-amd64.exe` | Windows 10/11 (x64) |
+| `subflat-windows-arm64.exe` | Windows 10/11 (ARM64) |
 | `subflat-darwin-arm64` | Mac con Apple Silicon (M1 en adelante) |
 | `subflat-darwin-amd64` | Mac con Intel |
+| `subflat-linux-amd64` | Linux x86_64 |
+| `subflat-linux-arm64` | Linux ARM64 |
 
 Renómbralo a `subflat` (o `subflat.exe`) y ponlo en una carpeta del PATH. En
 macOS, quita la cuarentena antes de usarlo:
@@ -81,7 +111,7 @@ queda en `%USERPROFILE%\go\bin` en Windows (el instalador de Go lo añade al PAT
 abre una terminal nueva) y en `~/go/bin` en macOS (si no está en el PATH, añade
 `export PATH="$HOME/go/bin:$PATH"` a `~/.zshrc`).
 
-Para compilar los tres binarios tú mismo, desde cualquier sistema con Go:
+Para compilar todos los binarios y `dist/checksums.txt` tú mismo:
 `go run build.go` los deja en `dist/`.
 
 ## Uso
@@ -102,7 +132,7 @@ subflat <carpeta | archivo.mkv> [opciones]
 | `--dry-run` | Muestra pistas, estilos con su conteo y lo que escribiría, sin escribir nada. |
 | `--force` | Sobrescribe las salidas que ya existen. Sin él se saltan. |
 | `--jobs N` | Archivos en paralelo, 1 por defecto. Usa 2 o 3 solo si la salida va a un SSD: en un disco mecánico o un USB, varias escrituras grandes a la vez se estorban. |
-| `--burn` | Dibuja una pista ASS sobre el vídeo en vez de convertir a SRT. Ver [Quemar los subtítulos](#quemar-los-subtítulos). No se combina con `--srt-only`, `--keep-ass`, `--exclude-style`, `--min-gap` ni `--lines`. |
+| `--burn` | Dibuja una pista de subtítulos (ASS/SSA, SRT, PGS o VobSub) sobre el vídeo en vez de convertir a SRT. Ver [Quemar los subtítulos](#quemar-los-subtítulos). No se combina con `--srt-only`, `--keep-ass`, `--exclude-style`, `--min-gap` ni `--lines`. |
 | `--burn-lang IDIOMA` | Con `--burn`, la pista a quemar cuando hay varias: `spa`, `es` (acepta también `es-419`), `eng`... Sin él, `subflat` pregunta. |
 | `--encoder NOMBRE` | Con `--burn`: `auto` (por defecto), `qsv` (Intel Quick Sync) o `x265` (CPU). |
 | `--quality N` | Con `--burn`, de 1 a 51, 18 por defecto. Menor es mejor y más pesado. |
@@ -286,13 +316,16 @@ Samsung ignora los subtítulos de imagen (PGS). La única forma de ver en el TV 
 que muestra VLC (carteles en su sitio, cuadros, karaoke que se mueve) es
 dibujarlos sobre los fotogramas. Eso hace `--burn`:
 
-1. Elige una pista ASS. Si hay una sola, esa. Si hay varias, `--burn-lang` elige
-   por idioma; sin él, `subflat` las lista y pide un número. La respuesta se
-   reutiliza en los siguientes archivos del lote mientras coincida con una sola
-   pista por idioma y nombre, así que una temporada pregunta una vez. Sin una
-   terminal en la que preguntar, un archivo con varias pistas se salta.
-2. Extrae esa pista y los adjuntos (las fuentes) a una carpeta temporal, y ffmpeg
-   la dibuja con libass, el mismo motor que usa VLC, sobre cada fotograma.
+1. Elige una pista quemable (ASS/SSA, SRT/UTF8, PGS o VobSub). Si hay una sola,
+   esa. Si hay varias, `--burn-lang` elige por idioma; sin él, en una terminal
+   `subflat` muestra un menú con flechas (Enter confirma, Esc/Ctrl+C cancela;
+   algunos terminales también admiten el ratón). La respuesta se reutiliza en
+   los siguientes archivos del lote mientras coincida con una sola pista por
+   idioma y nombre, así que una temporada pregunta una vez. Sin terminal, usa
+   `--burn-lang` o el archivo se salta.
+2. Pistas de texto: extrae la pista y, en ASS/SSA, los adjuntos (fuentes), y
+   ffmpeg las dibuja con libass. Pistas de imagen (PGS/VobSub): ffmpeg las
+   compone con `scale2ref`+`overlay` (sin extract).
 3. El vídeo se recodifica a HEVC 10 bit; los fps, el número de fotogramas y las
    marcas de tiempo quedan como en el original. El audio se copia sin recodificar.
 4. `mkvmerge` junta el vídeo nuevo con el audio, los capítulos y las etiquetas del
@@ -332,8 +365,8 @@ go test ./...
 Los tests de integración crean un MKV con `mkvmerge` y comprueban el resultado.
 Se saltan si MKVToolNix no está instalado, y el de `--burn` también sin ffmpeg y
 ffprobe; codifica con x265, así que no necesita un hardware concreto. La CI corre
-lo mismo en cada push y pull request; empujar un tag `v*` compila los binarios y
-publica un release.
+lo mismo en cada push y pull request; empujar un tag `v*` compila los binarios
+(incluido Linux), escribe `checksums.txt` y publica un release.
 
 ## Limitaciones
 
@@ -350,9 +383,10 @@ publica un release.
 - El relleno de `--lines` depende del tamaño de letra del reproductor. Está
   calibrado para el de Samsung con subtítulos «Pequeño»; con otro tamaño o en
   otro reproductor puede quedar más alto o más bajo.
-- Solo convierte pistas ASS/SSA. Los subtítulos de imagen (PGS, VobSub) y las
-  SRT que ya trae el MKV se copian tal cual. `--burn` también quema solo pistas
-  ASS/SSA.
+- Solo convierte a SRT las pistas ASS/SSA. Las SRT y los subtítulos de imagen
+  (PGS, VobSub) se copian tal cual en el modo aplanar. `--burn` quema ASS/SSA,
+  SRT (`S_TEXT/UTF8`), PGS y VobSub. Otros códecs de subtítulo se saltan con un
+  mensaje claro.
 - `--burn` recodifica: siempre hay algo de pérdida, invisible con la calidad por
   defecto, y lleva tiempo (Quick Sync, unos 7 minutos por episodio; x265 en la
   CPU, horas por episodio). Solo se usa Intel Quick Sync como codificador por
