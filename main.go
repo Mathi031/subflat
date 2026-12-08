@@ -203,7 +203,7 @@ func run(args []string) int {
 		c.pick = &picker{lang: c.burnLang}
 		// The question goes to stdout: only when both ends are the terminal.
 		if tty && stdinTTY {
-			c.pick.ask = func(cands []track) (track, bool) { return askTrack(ctx, stdinLines(), cands) }
+			c.pick.ask = func(cands []track) (track, bool) { return askTrack(ctx, cands) }
 		}
 		fmt.Printf(m.burnWith+"\n", c.encoder, c.quality)
 	}

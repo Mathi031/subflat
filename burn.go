@@ -274,12 +274,15 @@ func (t track) hasLang(l string) bool {
 		len(p.LanguageIETF) > len(l) && strings.EqualFold(p.LanguageIETF[:len(l)+1], l+"-")
 }
 
-// stdinLines reads stdin once for the whole run, in the background.
+// stdinLines reads stdin once for the whole run, in the background. Only start
+// it for the numbered fallback: a concurrent Scanner on os.Stdin steals key
+// events from the TUI (huh/bubbletea), so arrows/Enter appear dead on Windows
+// and other terminals.
 var stdinLines = sync.OnceValue(func() <-chan string { return readLines(os.Stdin) })
 
 // readLines sends each line of r, closing the channel at the end of the input.
-// Reading in a goroutine lets askTrack give up on Ctrl+C: on Linux and macOS a
-// blocked read survives the signal, which signal.NotifyContext catches.
+// Reading in a goroutine lets askTrackNumber give up on Ctrl+C: on Linux and
+// macOS a blocked read survives the signal, which signal.NotifyContext catches.
 func readLines(r io.Reader) <-chan string {
 	ch := make(chan string)
 	go func() {
@@ -297,13 +300,21 @@ func trackOptionLabel(tr track) string {
 	return fmt.Sprintf("%s %d  %-16s %s%s", m.track, tr.ID, tr.Properties.CodecID, tr.lang(), describe(tr))
 }
 
+// Hooks for tests: the real TUI and the lazy stdin reader. Production code
+// leaves these as the defaults below.
+var (
+	runTrackTUI     = askTrackTUI
+	startStdinLines = func() <-chan string { return stdinLines() }
+)
+
 // askTrack prefers an arrow-key TUI; if raw mode is unavailable it falls back to
 // numbered input. Esc/Ctrl+C or end of input means no answer.
-func askTrack(ctx context.Context, lines <-chan string, cands []track) (track, bool) {
-	if tr, ok, used := askTrackTUI(ctx, cands); used {
+// The numbered stdin reader must not start before the TUI (see stdinLines).
+func askTrack(ctx context.Context, cands []track) (track, bool) {
+	if tr, ok, used := runTrackTUI(ctx, cands); used {
 		return tr, ok
 	}
-	return askTrackNumber(ctx, lines, cands)
+	return askTrackNumber(ctx, startStdinLines(), cands)
 }
 
 func askTrackTUI(ctx context.Context, cands []track) (track, bool, bool) {
@@ -314,9 +325,11 @@ func askTrackTUI(ctx context.Context, cands []track) (track, bool, bool) {
 	}
 	km := huh.NewDefaultKeyMap()
 	km.Quit = key.NewBinding(key.WithKeys("ctrl+c", "esc"), key.WithHelp("esc", "cancel"))
-	form := huh.NewForm(huh.NewGroup(
-		huh.NewSelect[int]().Title(m.askTrack).Options(opts...).Value(&idx),
-	)).WithKeyMap(km)
+	sel := huh.NewSelect[int]().Title(m.askTrack).Options(opts...).Value(&idx)
+	if len(cands) > 12 {
+		sel = sel.Height(12)
+	}
+	form := huh.NewForm(huh.NewGroup(sel)).WithKeyMap(km)
 	if !color {
 		form = form.WithTheme(huh.ThemeBase())
 	}

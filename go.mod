@@ -3,8 +3,10 @@ module github.com/Mathi031/subflat
 go 1.24.2
 
 require (
+	github.com/Netflix/go-expect v0.0.0-20220104043353-73e0943537d2
 	github.com/charmbracelet/bubbles v1.0.1
 	github.com/charmbracelet/huh v1.0.1
+	github.com/creack/pty v1.1.24
 	golang.org/x/text v0.23.0
 )
 

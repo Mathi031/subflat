@@ -156,6 +156,56 @@ func TestTrackOptionLabel(t *testing.T) {
 	}
 }
 
+// Regression: starting a Scanner on os.Stdin before huh runs steals key events
+// (arrows/Enter look dead on Windows). askTrack must not open stdin until the
+// TUI falls back to the numbered prompt.
+func TestAskTrackLazyStdin(t *testing.T) {
+	cands := []track{assTrack(2, "spa", "es", ""), assTrack(5, "eng", "en", "")}
+	defer func() {
+		runTrackTUI = askTrackTUI
+		startStdinLines = func() <-chan string { return stdinLines() }
+	}()
+
+	t.Run("tui ok skips stdin", func(t *testing.T) {
+		started := false
+		runTrackTUI = func(context.Context, []track) (track, bool, bool) {
+			return cands[1], true, true
+		}
+		startStdinLines = func() <-chan string {
+			started = true
+			return nil
+		}
+		tr, ok := askTrack(context.Background(), cands)
+		if !ok || tr.ID != 5 {
+			t.Fatalf("got %d, %v; want track 5", tr.ID, ok)
+		}
+		if started {
+			t.Fatal("stdin reader started before/while TUI succeeded")
+		}
+	})
+
+	t.Run("tui fallback opens stdin", func(t *testing.T) {
+		started := false
+		runTrackTUI = func(context.Context, []track) (track, bool, bool) {
+			return track{}, false, false
+		}
+		ch := make(chan string, 1)
+		ch <- "1"
+		close(ch)
+		startStdinLines = func() <-chan string {
+			started = true
+			return ch
+		}
+		tr, ok := askTrack(context.Background(), cands)
+		if !started {
+			t.Fatal("stdin reader was not started on TUI fallback")
+		}
+		if !ok || tr.ID != 2 {
+			t.Fatalf("got %d, %v; want track 2", tr.ID, ok)
+		}
+	})
+}
+
 // --burn-lang narrows the candidates first; the remembered answer then picks
 // among them.
 func TestPickLangAndMemory(t *testing.T) {

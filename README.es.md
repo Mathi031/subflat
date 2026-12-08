@@ -318,11 +318,11 @@ dibujarlos sobre los fotogramas. Eso hace `--burn`:
 
 1. Elige una pista quemable (ASS/SSA, SRT/UTF8, PGS o VobSub). Si hay una sola,
    esa. Si hay varias, `--burn-lang` elige por idioma; sin él, en una terminal
-   `subflat` muestra un menú con flechas (Enter confirma, Esc/Ctrl+C cancela;
-   algunos terminales también admiten el ratón). La respuesta se reutiliza en
-   los siguientes archivos del lote mientras coincida con una sola pista por
-   idioma y nombre, así que una temporada pregunta una vez. Sin terminal, usa
-   `--burn-lang` o el archivo se salta.
+   `subflat` muestra un menú con flechas (↑/↓, `/` para filtrar, Enter confirma,
+   Esc/Ctrl+C cancela). La respuesta se reutiliza en los siguientes archivos del
+   lote mientras coincida con una sola pista por idioma y nombre, así que una
+   temporada pregunta una vez. Sin terminal, usa `--burn-lang` o el archivo se
+   salta.
 2. Pistas de texto: extrae la pista y, en ASS/SSA, los adjuntos (fuentes), y
    ffmpeg las dibuja con libass. Pistas de imagen (PGS/VobSub): ffmpeg las
    compone con `scale2ref`+`overlay` (sin extract).
@@ -364,9 +364,12 @@ go test ./...
 
 Los tests de integración crean un MKV con `mkvmerge` y comprueban el resultado.
 Se saltan si MKVToolNix no está instalado, y el de `--burn` también sin ffmpeg y
-ffprobe; codifica con x265, así que no necesita un hardware concreto. La CI corre
-lo mismo en cada push y pull request; empujar un tag `v*` compila los binarios
-(incluido Linux), escribe `checksums.txt` y publica un release.
+ffprobe; codifica con x265, así que no necesita un hardware concreto. En Unix,
+`TestBurnPickerPTY` (Netflix/go-expect + creack/pty) maneja el menú de flechas en
+un TTY real si `SUBFLAT_PTY_MKV` apunta a un MKV con varias pistas (o el fixture
+por defecto en Downloads). La CI corre lo mismo en cada push y pull request;
+empujar un tag `v*` compila los binarios (incluido Linux), escribe
+`checksums.txt` y publica un release.
 
 ## Limitaciones
 

@@ -316,11 +316,10 @@ That is `--burn`:
 
 1. It picks one burnable track (ASS/SSA, SRT/UTF8, PGS or VobSub). With a single
    one, that one. With several, `--burn-lang` picks by language; without it, on a
-   terminal `subflat` shows an arrow-key menu (Enter confirms, Esc/Ctrl+C
-   cancels; some terminals also support the mouse). The answer is reused for the
-   next files of the batch while it matches a single track by language and name,
-   so a season asks once. Without a terminal, use `--burn-lang` or the file is
-   skipped.
+   terminal `subflat` shows an arrow-key menu (↑/↓, `/` to filter, Enter confirms,
+   Esc/Ctrl+C cancels). The answer is reused for the next files of the batch while
+   it matches a single track by language and name, so a season asks once. Without
+   a terminal, use `--burn-lang` or the file is skipped.
 2. Text tracks: it extracts the track and, for ASS/SSA, the attachments (fonts),
    and ffmpeg draws them with libass. Image tracks (PGS/VobSub): ffmpeg composites
    the subtitle stream with `scale2ref`+`overlay` (no extract).
@@ -362,9 +361,12 @@ go test ./...
 
 The integration tests build an MKV with `mkvmerge` and check the result. They are
 skipped when MKVToolNix is not installed, and the `--burn` one also without
-ffmpeg and ffprobe; it encodes with x265, so it needs no particular hardware. CI
-runs the same on every push and pull request; pushing a `v*` tag builds the
-binaries (including Linux), writes `checksums.txt`, and publishes a release.
+ffmpeg and ffprobe; it encodes with x265, so it needs no particular hardware. On
+Unix, `TestBurnPickerPTY` (Netflix/go-expect + creack/pty) drives the arrow-key
+menu under a real TTY when `SUBFLAT_PTY_MKV` points at a multi-track file (or the
+default Downloads fixture). CI runs the same on every push and pull request;
+pushing a `v*` tag builds the binaries (including Linux), writes `checksums.txt`,
+and publishes a release.
 
 ## Limitations
 
