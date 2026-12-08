@@ -5,27 +5,27 @@ class Subflat < Formula
   desc "Flatten ASS/SSA MKV subtitles to SRT, or burn ASS/SRT/PGS onto the video"
   homepage "https://github.com/Mathi031/subflat"
   license "MIT"
-  version "1.3.0"
+  version "1.3.1"
 
   on_macos do
     on_arm do
-      url "https://github.com/Mathi031/subflat/releases/download/v1.3.0/subflat-darwin-arm64"
-      sha256 "1fd382be2c8d3cc852f336a774f1ca61b38de7fe3a9865b9937fdd4392573b99"
+      url "https://github.com/Mathi031/subflat/releases/download/v1.3.1/subflat-darwin-arm64"
+      sha256 "80b762fd1e33b866346ab1a0f4ebc62f800eb95463ffd2b6cfe5af274f42a545"
     end
     on_intel do
-      url "https://github.com/Mathi031/subflat/releases/download/v1.3.0/subflat-darwin-amd64"
-      sha256 "e6f80140276dc236113451c1c286cfb9c10efadd4d37a85db8de4d4c19baa09d"
+      url "https://github.com/Mathi031/subflat/releases/download/v1.3.1/subflat-darwin-amd64"
+      sha256 "315917b23af4c6fedd8ad898b84647d8708832aa936d98910311baf630509404"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Mathi031/subflat/releases/download/v1.3.0/subflat-linux-arm64"
-      sha256 "ae6560f14a781cd722d203e6e6e40ba5c24660a89ccb4853062302b4f9194c1b"
+      url "https://github.com/Mathi031/subflat/releases/download/v1.3.1/subflat-linux-arm64"
+      sha256 "5f794126aa9b8c557a5dee1a6d804e7c1ea37b29a1789385f8e821a5ef856af6"
     end
     on_intel do
-      url "https://github.com/Mathi031/subflat/releases/download/v1.3.0/subflat-linux-amd64"
-      sha256 "2065aab4021eb24572c71754e633ae1bce420f3e2631b4f4c6d34a72284fae74"
+      url "https://github.com/Mathi031/subflat/releases/download/v1.3.1/subflat-linux-amd64"
+      sha256 "77560c854b16193d4a79a5997b32544198652d79db5964d5b135c68ac69bbfc6"
     end
   end
 
